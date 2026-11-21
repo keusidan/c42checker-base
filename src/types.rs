@@ -300,7 +300,7 @@ impl Default for Settings {
                 .map(String::from)
                 .collect(),
             compile_per_step: HashMap::new(),
-            clang_tidy_checks: "clang-analyzer-*,bugprone-*".to_string(),
+            clang_tidy_checks: "clang-analyzer-*,bugprone-*,-bugprone-easily-swappable-parameters".to_string(),
             valgrind_args: vec!["--leak-check=full", "--show-leak-kinds=all", "--track-fds=yes"]
                 .into_iter()
                 .map(String::from)

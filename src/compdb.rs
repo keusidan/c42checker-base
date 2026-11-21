@@ -274,13 +274,30 @@ pub fn generate_compdb(ctx: &Context) -> Result<CompdbResult, String> {
     })
 }
 
-pub fn clangd_content() -> String {
+pub fn clangd_content(include_dirs: &[PathBuf]) -> String {
+    let mut flags = vec![
+        "-Wall".to_string(),
+        "-Wextra".to_string(),
+        "-Wshadow".to_string(),
+        "-Wconversion".to_string(),
+    ];
+    for d in include_dirs {
+        flags.push(format!("-I{}", d.display()));
+    }
     format!(
-        "{CLANGD_MARKER}\nCompileFlags:\n  Add:\n    - -Wall\n    - -Wextra\n"
+        "{CLANGD_MARKER} — ファイルが無いときだけ作ります (実行のたびには上書きしません)。作り直すには、このファイルを消してから「c42checker: compile_commands.json を再生成」を実行してください\n\
+         # clangd 内蔵の clang-tidy は編集中の参考表示です。合否判定は c42checker の clang-tidy-12 の結果が正です。\n\
+         CompileFlags:\n\
+         \x20 Add: [{}]\n\
+         Diagnostics:\n\
+         \x20 ClangTidy:\n\
+         \x20   Add: [clang-analyzer-*, bugprone-*]\n\
+         \x20   Remove: [bugprone-easily-swappable-parameters]\n",
+        flags.join(", ")
     )
 }
 
-pub fn generate_clangd(root: &Path) -> (bool, Option<String>) {
+pub fn generate_clangd(root: &Path, include_dirs: &[PathBuf]) -> (bool, Option<String>) {
     let path = root.join(".clangd");
     if path.exists() {
         let existing = fs::read_to_string(&path).unwrap_or_default();
@@ -291,7 +308,7 @@ pub fn generate_clangd(root: &Path) -> (bool, Option<String>) {
             );
         }
     }
-    let _ = fs::write(&path, clangd_content());
+    let _ = fs::write(&path, clangd_content(include_dirs));
     (true, None)
 }
 
@@ -345,7 +362,12 @@ pub fn ensure_generated(ctx: &Context, force: bool) -> Result<EnsureResult, Stri
     let stamp_path = state_dir.join("compdb.stamp");
     let fp = compdb_fingerprint(ctx);
 
-    let (clangd_written, clangd_reason) = generate_clangd(&ctx.root);
+    let clangd_path = ctx.root.join(".clangd");
+    let (clangd_written, clangd_reason) = if !clangd_path.exists() || force {
+        generate_clangd(&ctx.root, &ctx.include_dirs)
+    } else {
+        (false, None)
+    };
 
     if !force && compdb_path.is_file() {
         if let Ok(old_fp) = fs::read_to_string(&stamp_path) {

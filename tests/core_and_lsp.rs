@@ -1,5 +1,5 @@
 use c42checker_base::args::shell_split;
-use c42checker_base::compdb::parse_make_dry_run;
+use c42checker_base::compdb::{clangd_content, parse_make_dry_run};
 use c42checker_base::config::parse_settings_value;
 use c42checker_base::ctags::resolve_ctags_in_path;
 use c42checker_base::exclude::matches_pattern;
@@ -10,13 +10,13 @@ use c42checker_base::parse::{
 };
 use c42checker_base::proto::{normalize_params, normalize_return_type, render_block, ProtoEntry};
 use c42checker_base::tools::{augment_darwin_path, detect_tools_for_os, find_all_on_path, find_highest_versioned};
-use c42checker_base::types::FailFast;
+use c42checker_base::types::{FailFast, Settings};
 use c42checker_base::workdir::{copy_project, parse_df_avail_mb};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[test]
@@ -288,6 +288,18 @@ fn test_macos_leaks_parser_and_workdir() {
 
     let _ = fs::remove_dir_all(&base);
     let _ = fs::remove_dir_all(&dst);
+}
+
+#[test]
+fn test_clangd_content_and_default_checks() {
+    let text = clangd_content(&[PathBuf::from("/proj"), PathBuf::from("/proj/libft")]);
+    assert!(text.contains("-I/proj"));
+    assert!(text.contains("-I/proj/libft"));
+    assert!(text.contains("Remove: [bugprone-easily-swappable-parameters]"));
+    assert_eq!(
+        Settings::default().clang_tidy_checks,
+        "clang-analyzer-*,bugprone-*,-bugprone-easily-swappable-parameters"
+    );
 }
 
 #[cfg(target_os = "macos")]
