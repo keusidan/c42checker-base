@@ -97,7 +97,7 @@ pub fn parse_tags(output: &str, cwd: &Path, kinds: &[&str]) -> CtagsOutput {
         let name = cols[0];
         let file = cols[1];
         let addr = cols[2];
-        let kind = cols[3];
+        let kind = cols[3].strip_prefix("kind:").unwrap_or(cols[3]);
         if !kinds.contains(&kind) {
             continue;
         }
@@ -146,11 +146,12 @@ pub fn run_ctags(
     }
     let mut args = vec![
         "--languages=C".to_string(),
+        "--langmap=C:.c.h".to_string(),
         format!("--kinds-C={kinds_c}"),
-        "--fields=+KSStzn".to_string(),
-        "--extras=+f".to_string(),
-        "-n".to_string(),
-        "-o".to_string(),
+        "--fields=+KSte".to_string(),
+        "--excmd=number".to_string(),
+        "--sort=no".to_string(),
+        "-f".to_string(),
         "-".to_string(),
     ];
     for f in files {

@@ -1,7 +1,7 @@
 use c42checker_base::args::shell_split;
 use c42checker_base::compdb::{clangd_content, parse_make_dry_run};
 use c42checker_base::config::parse_settings_value;
-use c42checker_base::ctags::resolve_ctags_in_path;
+use c42checker_base::ctags::{parse_tags, resolve_ctags, resolve_ctags_in_path};
 use c42checker_base::exclude::matches_pattern;
 use c42checker_base::makefile::check_makefile_text;
 use c42checker_base::parse::{
@@ -359,6 +359,60 @@ fn test_real_macos_tools_and_leaks_step() {
         "leaks should fail on leak (or skip if SIP restricts):\n{}",
         lk.log
     );
+
+    let _ = fs::remove_dir_all(&proj);
+}
+
+#[test]
+fn test_parse_tags_handles_plain_and_prefixed_kinds() {
+    let raw = concat!(
+        "foo\tfoo.c\t10;\"\tfunction\ttyperef:typename:int\tsignature:(int x)\tend:15\n",
+        "bar\tbar.c\t20;\"\tkind:function\tline:20\ttyperef:typename:void\tsignature:(void)\n",
+    );
+    let out = parse_tags(raw, Path::new("/proj"), &["function"]);
+    assert_eq!(out.funcs.len(), 2);
+    assert_eq!(out.funcs[0].name, "foo");
+    assert_eq!(out.funcs[0].end, Some(15));
+    assert_eq!(out.funcs[1].name, "bar");
+    assert_eq!(out.funcs[1].typeref.as_deref(), Some("typename:void"));
+}
+
+#[test]
+fn test_sync_prototypes_extracts_new_and_skips_existing_header_decls() {
+    if resolve_ctags().bin.is_none() {
+        return;
+    }
+    use c42checker_base::config::build_context;
+    use c42checker_base::proto::sync_prototypes;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    let proj = std::env::temp_dir().join(format!("c42_proto_sync_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&proj);
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(
+        proj.join("demo.h"),
+        "#ifndef DEMO_H\n# define DEMO_H\n\nint\texisting_fn(int a);\n\n/* ---- auto prototypes begin ---- */\n/* ---- auto prototypes end ---- */\n\n#endif\n",
+    )
+    .unwrap();
+    fs::write(
+        proj.join("demo.c"),
+        "int\texisting_fn(int a)\n{\n\treturn (a);\n}\n\nint\tnew_fn(const char *s, int len)\n{\n\t(void)s;\n\treturn (len);\n}\n",
+    )
+    .unwrap();
+
+    let ctx = build_context(
+        proj.clone(),
+        Settings::default(),
+        Arc::new(AtomicBool::new(false)),
+        Vec::new(),
+    );
+    let outcome = sync_prototypes(&ctx, None, false, false);
+    assert_eq!(outcome.status, "ok");
+    assert_eq!(outcome.added, 1);
+    let preview = outcome.preview.expect("preview expected");
+    assert!(preview.contains("int\tnew_fn(const char *s, int len);"));
+    assert_eq!(preview.matches("existing_fn").count(), 1);
 
     let _ = fs::remove_dir_all(&proj);
 }
