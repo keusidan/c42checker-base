@@ -1,7 +1,6 @@
 use crate::types::{StepId, Tools};
 use std::env;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -106,18 +105,42 @@ pub fn is_apple_clang(bin_path: &str) -> bool {
         || lower.contains("clang version")
 }
 
+#[cfg(unix)]
+fn is_executable(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.is_file() && (meta.permissions().mode() & 0o111) != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(meta: &fs::Metadata) -> bool {
+    meta.is_file()
+}
+
+/// Windows では、拡張子が無い名前に実行ファイルの拡張子を補って探す。
+fn executable_names(name: &str) -> Vec<String> {
+    if cfg!(windows) && Path::new(name).extension().is_none() {
+        let mut v = vec![name.to_string()];
+        v.extend(["exe", "cmd", "bat"].iter().map(|e| format!("{name}.{e}")));
+        v
+    } else {
+        vec![name.to_string()]
+    }
+}
+
 pub fn find_all_on_path(name: &str, env_path: &str) -> Vec<String> {
     let mut results = Vec::new();
-    for dir in env_path.split(':') {
-        if dir.is_empty() {
+    for dir in env::split_paths(env_path) {
+        if dir.as_os_str().is_empty() {
             continue;
         }
-        let full = Path::new(dir).join(name);
-        if let Ok(meta) = fs::metadata(&full) {
-            if meta.is_file() && (meta.permissions().mode() & 0o111) != 0 {
-                let s = full.to_string_lossy().into_owned();
-                if !results.contains(&s) {
-                    results.push(s);
+        for cand in executable_names(name) {
+            let full = dir.join(&cand);
+            if let Ok(meta) = fs::metadata(&full) {
+                if is_executable(&meta) {
+                    let s = full.to_string_lossy().into_owned();
+                    if !results.contains(&s) {
+                        results.push(s);
+                    }
                 }
             }
         }
@@ -135,15 +158,15 @@ where
 {
     let prefix = format!("{base}-");
     let mut best: Option<(String, u32)> = None;
-    for dir in env_path.split(':') {
-        let Ok(entries) = fs::read_dir(dir) else {
+    for dir in env::split_paths(env_path) {
+        let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if let Some(rest) = name.strip_prefix(&prefix) {
                 if let Ok(ver) = rest.parse::<u32>() {
-                    if let Some(full) = find_on_path(&name, dir) {
+                    if let Some(full) = find_on_path(&name, &dir.to_string_lossy()) {
                         if best.as_ref().is_none_or(|(_, b)| ver > *b) && accept(&full) {
                             best = Some((full, ver));
                         }

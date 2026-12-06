@@ -28,7 +28,11 @@ pub fn prepare(ctx: &Context) -> StepOutcome {
             };
         }
     };
-    say(&format!("空き容量: {free}MB (閾値 {}MB)", ctx.settings.min_free_space_mb));
+    if free == u64::MAX {
+        say("空き容量: この OS では確認しません");
+    } else {
+        say(&format!("空き容量: {free}MB (閾値 {}MB)", ctx.settings.min_free_space_mb));
+    }
     if free < ctx.settings.min_free_space_mb {
         return StepOutcome {
             status: StepStatus::Fail,

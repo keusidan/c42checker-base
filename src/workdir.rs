@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+#[cfg(not(windows))]
 use std::process::Command;
 
 pub const WORK_DIR_NAME: &str = ".c42checker";
@@ -74,6 +75,13 @@ pub fn parse_df_avail_mb(text: &str) -> Result<u64, String> {
         .ok_or_else(|| "df 出力の空き容量を読み取れません".to_string())
 }
 
+/// Windows には `df` が無いため、空き容量は確認しない (`u64::MAX` = 確認していない)。
+#[cfg(windows)]
+pub fn free_space_mb(_dir: &Path) -> Result<u64, String> {
+    Ok(u64::MAX)
+}
+
+#[cfg(not(windows))]
 pub fn free_space_mb(dir: &Path) -> Result<u64, String> {
     let out = Command::new("df")
         .arg("-Pm")

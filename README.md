@@ -4,6 +4,18 @@
 
 `c42checker-vscode` および `c42checker-neovim` のバックエンドとして動作します。
 
+## ビルド済みバイナリ (GitHub Releases)
+
+push ごとに GitHub Actions (`.github/workflows/release.yml`) が `c42checker-lsp` をビルドして Releases に載せます (`main` 以外は pre-release)。
+
+| 環境 | ファイル |
+|---|---|
+| Linux x86_64 (Ubuntu 22.04 でビルド) | `c42checker-lsp-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS arm64 | `c42checker-lsp-aarch64-apple-darwin.tar.gz` |
+| Windows x86_64 | `c42checker-lsp-x86_64-pc-windows-msvc.zip` |
+
+展開した `c42checker-lsp` を `PATH` の通った場所に置いてください。`SHA256SUMS` で検証できます。Windows 版はビルドと起動 (`--version`) まで確認する構成で、検証ツール (norminette / clang など) の実行は未検証です。空き容量の確認は Windows では行いません。
+
 ## ビルド・インストール
 
 ```bash
