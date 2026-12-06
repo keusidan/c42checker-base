@@ -43,3 +43,19 @@ pipx install norminette
 * `c42checker.regenerateCompdb` — `compile_commands.json` / `.clangd` の再生成
 * `c42checker.cleanWorkDir` — `.c42checker/` の削除
 * `c42checker.getContext` — デバッグ・ワークスペースコンテキスト取得
+
+## Python 対応 (flake8 / mypy / 型注釈の自動挿入)
+
+`.py` を含むプロジェクトでは、段階 1 (静的) に次の項目が加わります。いずれも外部ツールを実行し、出力を診断 (Problems) にします。コードは実行しません。
+
+| 項目 (`checks` の id) | 内容 | 既定 |
+|---|---|---|
+| `autotyping` | [autotyping](https://github.com/JelleZijlstra/autotyping) (LibCST ベース) で、`-> None` / 戻り値が literal の関数 / `__init__` などの魔法メソッドに型注釈を**静的に**挿入。未保存のファイルは触らず、変更前を `.c42checker/autotyping-backup/` に退避し、失敗時は元に戻す | OFF (ソースを書き換えるため) |
+| `flake8` | `flake8` の結果を診断化 (プロジェクトの `setup.cfg` / `.flake8` / `tox.ini` を尊重) | ON |
+| `mypy` | `mypy --strict` (`python.strict: false` で `--check-untyped-defs` のみ)。注釈の無い関数・引数・戻り値も error。`autotyping` で埋められなかった箇所はここで指摘される | ON |
+
+実行順は `autotyping` → (既存の C 向け項目) → `flake8` → `mypy` で、**注釈を挿入してから検査**します。`.c` が無く `.py` だけのプロジェクトでは、C 向けの項目と `compile_commands.json` の生成は skip されます。
+
+設定: `python.strict` (既定 `true`) / `python.exclude` (除外パターン、`normExclude` と同じ書式) / `python.autotypingProfile` (`safe` | `aggressive`) / `python.autotypingGuessNames` (引数名から型を推測する `--guess-common-names`、既定 `false`)。追加の引数は `compile.perStep.{autotyping,flake8,mypy}`。
+
+外部ツールの入れ方: `pipx install flake8 mypy autotyping`。

@@ -618,3 +618,71 @@ pub fn parse_frama_c(text: &str, base_dir: &Path) -> Vec<Diag> {
     }
     dedupe(diags)
 }
+
+/// flake8 の `--format=%(path)s:%(row)d:%(col)d: %(code)s %(text)s` 形式を読む。
+/// flake8 の判定 (1 件でもあれば終了コード 1) に合わせ、全て error として扱う。
+pub fn parse_flake8(text: &str, base_dir: &Path) -> Vec<Diag> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut it = line.splitn(4, ':');
+        let (Some(file), Some(l), Some(c), Some(rest)) = (it.next(), it.next(), it.next(), it.next())
+        else {
+            continue;
+        };
+        let (Ok(l), Ok(c)) = (l.trim().parse::<u32>(), c.trim().parse::<u32>()) else {
+            continue;
+        };
+        let rest = rest.trim();
+        if rest.is_empty() {
+            continue;
+        }
+        out.push(Diag {
+            file: resolve_file(file, base_dir),
+            line: l,
+            col: c,
+            severity: Severity::Error,
+            message: rest.to_string(),
+            source: "flake8".to_string(),
+        });
+    }
+    dedupe(out)
+}
+
+/// mypy の `<file>:<line>[:<col>]: (error|warning|note): <msg>  [<code>]` 形式を読む。
+/// `note` は直前の error の補足なので Info にする (fail 判定には使わない)。
+pub fn parse_mypy(text: &str, base_dir: &Path) -> Vec<Diag> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let (sev, pos, msg) = if let Some(i) = line.find(": error: ") {
+            (Severity::Error, &line[..i], &line[i + ": error: ".len()..])
+        } else if let Some(i) = line.find(": warning: ") {
+            (Severity::Warning, &line[..i], &line[i + ": warning: ".len()..])
+        } else if let Some(i) = line.find(": note: ") {
+            (Severity::Info, &line[..i], &line[i + ": note: ".len()..])
+        } else {
+            continue;
+        };
+        let parts: Vec<&str> = pos.rsplitn(3, ':').collect();
+        // rsplitn は後ろから返す: [col?, line, file] または [line, file]
+        let (file, l, c) = match parts.as_slice() {
+            [c, l, f] => match (l.parse::<u32>(), c.parse::<u32>()) {
+                (Ok(l), Ok(c)) => (*f, l, c),
+                _ => continue,
+            },
+            [l, f] => match l.parse::<u32>() {
+                Ok(l) => (*f, l, 1),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        out.push(Diag {
+            file: resolve_file(file, base_dir),
+            line: l,
+            col: c.max(1),
+            severity: sev,
+            message: msg.trim().to_string(),
+            source: "mypy".to_string(),
+        });
+    }
+    dedupe(out)
+}

@@ -10,21 +10,31 @@ const SKIP_DIRS: &[&str] = &[
     ".cache",
     "out",
     "dist",
+    "__pycache__",
+    "venv",
+    "site-packages",
 ];
 
 pub struct SourceScan {
     pub sources: Vec<PathBuf>,
     pub headers: Vec<PathBuf>,
+    pub py_sources: Vec<PathBuf>,
 }
 
 pub fn scan_sources(target_root: &Path) -> SourceScan {
     let mut sources = Vec::new();
     let mut headers = Vec::new();
-    walk_sources(target_root, &mut sources, &mut headers);
-    SourceScan { sources, headers }
+    let mut py_sources = Vec::new();
+    walk_sources(target_root, &mut sources, &mut headers, &mut py_sources);
+    SourceScan { sources, headers, py_sources }
 }
 
-fn walk_sources(dir: &Path, sources: &mut Vec<PathBuf>, headers: &mut Vec<PathBuf>) {
+fn walk_sources(
+    dir: &Path,
+    sources: &mut Vec<PathBuf>,
+    headers: &mut Vec<PathBuf>,
+    py_sources: &mut Vec<PathBuf>,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -40,12 +50,14 @@ fn walk_sources(dir: &Path, sources: &mut Vec<PathBuf>, headers: &mut Vec<PathBu
             if SKIP_DIRS.contains(&name.as_str()) || name.starts_with('.') {
                 continue;
             }
-            walk_sources(&full, sources, headers);
+            walk_sources(&full, sources, headers, py_sources);
         } else if ft.is_file() {
             if name.ends_with(".c") {
                 sources.push(full);
             } else if name.ends_with(".h") {
                 headers.push(full);
+            } else if name.ends_with(".py") {
+                py_sources.push(full);
             }
         }
     }

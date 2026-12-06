@@ -174,7 +174,7 @@ fn test_lsp_initialize_and_detect_tools() {
     );
     let tools_resp = read_lsp(&mut reader);
     assert_eq!(tools_resp["id"], 2);
-    assert!(tools_resp["result"]["steps"].as_array().unwrap().len() == 15);
+    assert!(tools_resp["result"]["steps"].as_array().unwrap().len() == 18);
 
     send_lsp(
         &mut stdin,

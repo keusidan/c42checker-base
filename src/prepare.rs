@@ -56,13 +56,26 @@ pub fn prepare(ctx: &Context) -> StepOutcome {
         say(".gitignore に .c42checker/ を追記しました");
     }
 
+    if ctx.sources.is_empty() && !ctx.py_sources.is_empty() {
+        say(&format!(
+            "対象: .py {} 件 (C のソースは無いため、compile_commands.json などの C 向けの準備は行いません)",
+            ctx.py_sources.len()
+        ));
+        return StepOutcome {
+            status: StepStatus::Pass,
+            diags: Vec::new(),
+            log,
+            reason: None,
+            hint: None,
+        };
+    }
     if ctx.sources.is_empty() {
         say(&format!("{} に .c ファイルがありません", ctx.target_root.display()));
         return StepOutcome {
             status: StepStatus::Fail,
             diags: Vec::new(),
             log,
-            reason: Some("対象の .c ファイルがありません".to_string()),
+            reason: Some("対象の .c / .py ファイルがありません".to_string()),
             hint: Some("設定 `c42checker.targetDir` を確認してください".to_string()),
         };
     }

@@ -52,6 +52,13 @@ pub const TOGGLES: &[ToggleDef] = &[
         default_value: false,
     },
     ToggleDef {
+        id: "pythonStrict",
+        label: "mypy を厳格モード (--strict) で実行",
+        key: "python.strict",
+        description: "ON: 注釈の無い関数・引数・戻り値も mypy で error にする (事前チェック優先) / OFF: 最小限のオプションだけで実行する",
+        default_value: true,
+    },
+    ToggleDef {
         id: "protoSyncOnRun",
         label: "実行時 (段階 0) にプロトタイプを同期",
         key: "proto.syncOnRun",
@@ -175,6 +182,18 @@ pub fn parse_settings_value(val: &Value) -> Settings {
     if let Some(arr) = get_nested("normExtra", "shortNames", "normExtraShortNames").and_then(|v| v.as_array()) {
         s.norm_extra_short_names = arr.iter().filter_map(|x| x.as_str().map(String::from)).collect();
     }
+    if let Some(v) = get_nested("python", "strict", "pythonStrict").and_then(|v| v.as_bool()) {
+        s.python_strict = v;
+    }
+    if let Some(arr) = get_nested("python", "exclude", "pythonExclude").and_then(|v| v.as_array()) {
+        s.python_exclude = arr.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+    }
+    if let Some(v) = get_nested("python", "autotypingProfile", "pythonAutotypingProfile").and_then(|v| v.as_str()) {
+        s.python_autotyping_profile = if v == "aggressive" { "aggressive" } else { "safe" }.to_string();
+    }
+    if let Some(v) = get_nested("python", "autotypingGuessNames", "pythonAutotypingGuessNames").and_then(|v| v.as_bool()) {
+        s.python_autotyping_guess_names = v;
+    }
     if let Some(arr) = get_nested("compile", "cflags", "compileCflags").and_then(|v| v.as_array()) {
         s.compile_cflags = arr.iter().filter_map(|x| x.as_str().map(String::from)).collect();
     }
@@ -240,6 +259,7 @@ pub fn build_context(
         tools: detect_tools(),
         sources: scan.sources,
         headers: scan.headers,
+        py_sources: scan.py_sources,
         include_dirs,
         has_main,
         main_file,

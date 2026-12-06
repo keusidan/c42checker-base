@@ -5,8 +5,9 @@ use crate::exclude::is_excluded;
 use crate::makefile::{check_makefile, to_diags as makefile_diags};
 use crate::normextra::run_norm_extra;
 use crate::parse::{
-    drop_norminette_errors, parse_cbmc, parse_compiler_output, parse_frama_c, parse_leaks,
-    parse_norminette, parse_sanitizer, parse_valgrind, strip_ansi, NORMINETTE_PARAMETER_CODES,
+    drop_norminette_errors, parse_cbmc, parse_compiler_output, parse_flake8, parse_frama_c,
+    parse_leaks, parse_mypy, parse_norminette, parse_sanitizer, parse_valgrind, strip_ansi,
+    NORMINETTE_PARAMETER_CODES,
 };
 use crate::sources::{find_makefile, make_target_exists};
 use crate::tools::{detect_macos_sdk_root, install_hint, machine_arch, step_tool_name};
@@ -39,6 +40,9 @@ fn need_tool(ctx: &Context, key: &str, label: &str) -> Option<StepOutcome> {
         "cbmc" => ctx.tools.cbmc.as_ref(),
         "framaC" => ctx.tools.frama_c.as_ref(),
         "cFormatter" => ctx.tools.c_formatter.as_ref(),
+        "flake8" => ctx.tools.flake8.as_ref(),
+        "mypy" => ctx.tools.mypy.as_ref(),
+        "autotyping" => ctx.tools.autotyping.as_ref(),
         _ => None,
     };
     if found.is_some() {
@@ -119,7 +123,26 @@ fn inc_flags(ctx: &Context) -> Vec<String> {
         .collect()
 }
 
+/// Python のチェック対象 (`python.exclude` に一致するものを除く)。
+pub fn py_targets(ctx: &Context) -> Vec<PathBuf> {
+    ctx.py_sources
+        .iter()
+        .filter(|f| !is_excluded(f, &ctx.root, &ctx.settings.python_exclude))
+        .cloned()
+        .collect()
+}
+
 pub fn run_step_by_id(ctx: &Context, id: StepId) -> StepOutcome {
+    if id.is_python() {
+        if py_targets(ctx).is_empty() {
+            return skip_outcome(
+                "対象の .py ファイルがありません",
+                Some("設定 `c42checker.targetDir` / `c42checker.python.exclude` を確認してください"),
+            );
+        }
+    } else if ctx.sources.is_empty() && ctx.headers.is_empty() && !ctx.py_sources.is_empty() {
+        return skip_outcome("Python のみのプロジェクトのため C 向けの項目をスキップしました", None);
+    }
     if let Some(tool_key) = step_tool_name(id) {
         if let Some(skip) = need_tool(ctx, tool_key, tool_key) {
             return skip;
@@ -127,6 +150,9 @@ pub fn run_step_by_id(ctx: &Context, id: StepId) -> StepOutcome {
     }
     match id {
         StepId::CFormatter => run_c_formatter(ctx),
+        StepId::Autotyping => run_autotyping(ctx),
+        StepId::Flake8 => run_flake8(ctx),
+        StepId::Mypy => run_mypy(ctx),
         StepId::Norminette => run_norminette(ctx),
         StepId::NormExtra => run_norm_extra_step(ctx),
         StepId::Makefile => run_makefile_step(ctx),
@@ -247,6 +273,168 @@ fn run_c_formatter(ctx: &Context) -> StepOutcome {
         },
         hint: None,
     }
+}
+
+/// 型注釈を静的に自動挿入する (autotyping, LibCST ベース。コードは実行しない)。
+/// 未保存のファイルは触らず、変更前の内容を `.c42checker/autotyping-backup/` に退避し、失敗時は元に戻す。
+fn run_autotyping(ctx: &Context) -> StepOutcome {
+    let files = py_targets(ctx);
+    let dirty: Vec<&PathBuf> = files.iter().filter(|f| ctx.is_file_dirty(f)).collect();
+    if !dirty.is_empty() {
+        return skip_outcome(
+            format!("未保存の変更があるファイルが {} 件あるため型注釈を挿入しませんでした", dirty.len()),
+            Some("保存してから再実行してください"),
+        );
+    }
+    let bin = ctx.tools.autotyping.as_deref().unwrap();
+    let before: Vec<(PathBuf, Vec<u8>)> = files
+        .iter()
+        .filter_map(|f| fs::read(f).ok().map(|b| (f.clone(), b)))
+        .collect();
+
+    let mut args = vec![if ctx.settings.python_autotyping_profile == "aggressive" {
+        "--aggressive".to_string()
+    } else {
+        "--safe".to_string()
+    }];
+    if ctx.settings.python_autotyping_guess_names {
+        args.push("--guess-common-names".to_string());
+    }
+    args.extend(step_args(ctx, StepId::Autotyping));
+    for f in &files {
+        args.push(f.to_string_lossy().into_owned());
+    }
+    let res = exec_cmd(
+        bin,
+        &args,
+        &ExecOptions {
+            cwd: &ctx.root,
+            timeout_ms: ctx.settings.static_timeout_sec * 1000,
+            cancelled: Some(ctx.cancelled.clone()),
+            force_c_locale: false,
+        },
+    );
+
+    let mut changed = Vec::new();
+    let backup_dir = ctx.work_dir.join("autotyping-backup");
+    for (f, orig) in &before {
+        if let Ok(now) = fs::read(f) {
+            if &now != orig {
+                changed.push((f.clone(), orig.clone()));
+                let rel = f.strip_prefix(&ctx.root).unwrap_or(f);
+                let bak = backup_dir.join(rel);
+                if let Some(p) = bak.parent() {
+                    let _ = fs::create_dir_all(p);
+                }
+                let _ = fs::write(&bak, orig);
+            }
+        }
+    }
+    if res.timed_out || res.error.is_some() || res.code != Some(0) {
+        for (f, orig) in &changed {
+            let _ = fs::write(f, orig);
+        }
+        return StepOutcome {
+            status: crate::types::StepStatus::Fail,
+            diags: Vec::new(),
+            log: res.output,
+            reason: Some(
+                res.error
+                    .unwrap_or_else(|| format!("autotyping が終了コード {:?} で終了しました (変更は元に戻しました)", res.code)),
+            ),
+            hint: None,
+        };
+    }
+    let msg = if changed.is_empty() {
+        "型注釈の挿入による変更はありません\n".to_string()
+    } else {
+        format!(
+            "型注釈を挿入したファイル {} 件 (.c42checker/autotyping-backup/ に退避)\n",
+            changed.len()
+        )
+    };
+    StepOutcome {
+        status: crate::types::StepStatus::Pass,
+        diags: Vec::new(),
+        log: format!("$ {bin} {}\n{}{}", args.join(" "), res.output, msg),
+        reason: if changed.is_empty() {
+            None
+        } else {
+            Some(format!("{} ファイルに型注釈を挿入しました", changed.len()))
+        },
+        hint: None,
+    }
+}
+
+fn run_flake8(ctx: &Context) -> StepOutcome {
+    let files = py_targets(ctx);
+    let bin = ctx.tools.flake8.as_deref().unwrap();
+    let mut args = vec!["--format=%(path)s:%(row)d:%(col)d: %(code)s %(text)s".to_string()];
+    args.extend(step_args(ctx, StepId::Flake8));
+    for f in &files {
+        args.push(f.to_string_lossy().into_owned());
+    }
+    let res = exec_cmd(
+        bin,
+        &args,
+        &ExecOptions {
+            cwd: &ctx.root,
+            timeout_ms: ctx.settings.static_timeout_sec * 1000,
+            cancelled: Some(ctx.cancelled.clone()),
+            force_c_locale: false,
+        },
+    );
+    let diags = parse_flake8(&res.output, &ctx.root);
+    let log = if diags.is_empty() && res.code == Some(0) {
+        format!("問題はありません ({} ファイル)\n", files.len())
+    } else {
+        format!("$ {bin} {}\n{}", args.join(" "), res.output)
+    };
+    verdict(res.code, diags, log, res.error, res.timed_out)
+}
+
+fn run_mypy(ctx: &Context) -> StepOutcome {
+    let files = py_targets(ctx);
+    let bin = ctx.tools.mypy.as_deref().unwrap();
+    let cache = ctx.work_dir.join("mypy-cache");
+    let mut args: Vec<String> = [
+        "--show-column-numbers",
+        "--show-error-codes",
+        "--no-error-summary",
+        "--no-pretty",
+        "--no-color-output",
+        "--no-install-types",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    args.push(format!("--cache-dir={}", cache.display()));
+    if ctx.settings.python_strict {
+        args.push("--strict".to_string());
+    } else {
+        args.push("--check-untyped-defs".to_string());
+    }
+    args.extend(step_args(ctx, StepId::Mypy));
+    for f in &files {
+        args.push(f.to_string_lossy().into_owned());
+    }
+    let res = exec_cmd(
+        bin,
+        &args,
+        &ExecOptions {
+            cwd: &ctx.root,
+            timeout_ms: ctx.settings.static_timeout_sec * 1000,
+            cancelled: Some(ctx.cancelled.clone()),
+            force_c_locale: false,
+        },
+    );
+    let diags = parse_mypy(&res.output, &ctx.root);
+    let log = if diags.is_empty() && res.code == Some(0) {
+        format!("問題はありません ({} ファイル)\n", files.len())
+    } else {
+        format!("$ {bin} {}\n{}", args.join(" "), res.output)
+    };
+    verdict(res.code, diags, log, res.error, res.timed_out)
 }
 
 fn run_norminette(ctx: &Context) -> StepOutcome {

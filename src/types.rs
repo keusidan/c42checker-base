@@ -8,6 +8,7 @@ use std::sync::Arc;
 #[serde(rename_all = "camelCase")]
 pub enum StepId {
     CFormatter,
+    Autotyping,
     Norminette,
     NormExtra,
     Makefile,
@@ -22,11 +23,14 @@ pub enum StepId {
     Leaks,
     Cbmc,
     FramaC,
+    Flake8,
+    Mypy,
 }
 
 impl StepId {
-    pub const ALL: [StepId; 15] = [
+    pub const ALL: [StepId; 18] = [
         StepId::CFormatter,
+        StepId::Autotyping,
         StepId::Norminette,
         StepId::NormExtra,
         StepId::Makefile,
@@ -34,6 +38,8 @@ impl StepId {
         StepId::ClangTidy,
         StepId::ScanBuild,
         StepId::GccAnalyzer,
+        StepId::Flake8,
+        StepId::Mypy,
         StepId::AsanUbsan,
         StepId::Tsan,
         StepId::Msan,
@@ -46,6 +52,7 @@ impl StepId {
     pub fn as_str(self) -> &'static str {
         match self {
             StepId::CFormatter => "cFormatter",
+            StepId::Autotyping => "autotyping",
             StepId::Norminette => "norminette",
             StepId::NormExtra => "normExtra",
             StepId::Makefile => "makefile",
@@ -60,6 +67,8 @@ impl StepId {
             StepId::Leaks => "leaks",
             StepId::Cbmc => "cbmc",
             StepId::FramaC => "framaC",
+            StepId::Flake8 => "flake8",
+            StepId::Mypy => "mypy",
         }
     }
 
@@ -70,6 +79,7 @@ impl StepId {
     pub fn label(self) -> &'static str {
         match self {
             StepId::CFormatter => "c_formatter_42 (整形)",
+            StepId::Autotyping => "autotyping (型注釈の自動挿入)",
             StepId::Norminette => "norminette",
             StepId::NormExtra => "Norm (*) 規則",
             StepId::Makefile => "Makefile (Norm III.11)",
@@ -84,7 +94,14 @@ impl StepId {
             StepId::Leaks => "leaks (macOS)",
             StepId::Cbmc => "cbmc",
             StepId::FramaC => "frama-c",
+            StepId::Flake8 => "flake8 (Python)",
+            StepId::Mypy => "mypy (Python 型検査)",
         }
+    }
+
+    /// Python 向けのステップか。C / C++ 向けのステップは false。
+    pub fn is_python(self) -> bool {
+        matches!(self, StepId::Autotyping | StepId::Flake8 | StepId::Mypy)
     }
 
     pub fn stage(self) -> u8 {
@@ -96,7 +113,10 @@ impl StepId {
             | StepId::Warnings
             | StepId::ClangTidy
             | StepId::ScanBuild
-            | StepId::GccAnalyzer => 1,
+            | StepId::GccAnalyzer
+            | StepId::Autotyping
+            | StepId::Flake8
+            | StepId::Mypy => 1,
             StepId::AsanUbsan
             | StepId::Tsan
             | StepId::Msan
@@ -228,6 +248,10 @@ pub struct Settings {
     pub norm_extra_detect_duplicate_includes: bool,
     pub norm_extra_check_parameter_names: bool,
     pub norm_extra_short_names: Vec<String>,
+    pub python_strict: bool,
+    pub python_exclude: Vec<String>,
+    pub python_autotyping_profile: String,
+    pub python_autotyping_guess_names: bool,
     pub compile_cflags: Vec<String>,
     pub compile_ldflags: Vec<String>,
     pub compile_libs: Vec<String>,
@@ -241,6 +265,9 @@ pub struct Settings {
 pub fn default_checks() -> HashMap<StepId, bool> {
     let mut m = HashMap::new();
     m.insert(StepId::CFormatter, false);
+    m.insert(StepId::Autotyping, false);
+    m.insert(StepId::Flake8, true);
+    m.insert(StepId::Mypy, true);
     m.insert(StepId::Norminette, true);
     m.insert(StepId::NormExtra, true);
     m.insert(StepId::Makefile, true);
@@ -292,6 +319,10 @@ impl Default for Settings {
                 .into_iter()
                 .map(String::from)
                 .collect(),
+            python_strict: true,
+            python_exclude: Vec::new(),
+            python_autotyping_profile: "safe".to_string(),
+            python_autotyping_guess_names: false,
             compile_cflags: Vec::new(),
             compile_ldflags: Vec::new(),
             compile_libs: Vec::new(),
@@ -339,6 +370,12 @@ pub struct Tools {
     pub c_formatter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setarch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flake8: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mypy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autotyping: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -350,6 +387,7 @@ pub struct Context {
     pub tools: Tools,
     pub sources: Vec<PathBuf>,
     pub headers: Vec<PathBuf>,
+    pub py_sources: Vec<PathBuf>,
     pub include_dirs: Vec<PathBuf>,
     pub has_main: bool,
     pub main_file: Option<PathBuf>,

@@ -207,6 +207,9 @@ pub fn detect_tools_for_os(env_path: &str, is_macos: bool) -> Tools {
         ctags: find_candidate(&["universal-ctags", "ctags-universal", "ctags"], None, env_path),
         c_formatter: find_candidate(&["c_formatter_42", "c-formatter-42"], None, env_path),
         setarch: find_candidate(&["setarch"], None, env_path),
+        flake8: find_candidate(&["flake8"], None, env_path),
+        mypy: find_candidate(&["mypy"], None, env_path),
+        autotyping: find_candidate(&["autotyping"], None, env_path),
     }
 }
 
@@ -222,6 +225,9 @@ pub fn machine_arch() -> Vec<String> {
 pub fn step_tool_name(id: StepId) -> Option<&'static str> {
     match id {
         StepId::CFormatter => Some("cFormatter"),
+        StepId::Autotyping => Some("autotyping"),
+        StepId::Flake8 => Some("flake8"),
+        StepId::Mypy => Some("mypy"),
         StepId::Norminette => Some("norminette"),
         StepId::NormExtra => None,
         StepId::Makefile => Some("make"),
@@ -251,6 +257,9 @@ pub fn install_hint(tool_key: &str) -> &'static str {
         "framaC" => "frama-c が PATH にありません。ネイティブ版のみ対応です (校舎では Docker image を pull しない方針)",
         "ctags" => "universal-ctags (ctags-universal) が PATH にありません。Arch: `sudo pacman -S ctags` / Ubuntu: `sudo apt install universal-ctags` / macOS: `brew install universal-ctags`",
         "setarch" => "setarch (util-linux) が PATH にありません。TSan / MSan は ASLR 無効 (setarch -R) で起動しないと環境によって起動できないことがあります",
+        "flake8" => "flake8 が PATH にありません。`pipx install flake8` または `pip install flake8` で入ります",
+        "mypy" => "mypy が PATH にありません。`pipx install mypy` または `pip install mypy` で入ります",
+        "autotyping" => "autotyping が PATH にありません。`pipx install autotyping` で入ります (LibCST ベースで、コードを実行せず静的に型注釈を挿入します)",
         "cFormatter" => "c_formatter_42 が PATH にありません。`pipx install c-formatter-42` 等で入ります",
         _ => "",
     }
