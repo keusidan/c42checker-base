@@ -21,7 +21,14 @@ jobs:
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: brew install llvm gcc universal-ctags
+        run: brew install llvm gcc universal-ctags pipx
+
+      # Python 向けの項目 (flake8 / mypy) のテストは実物のツールを使う
+      - name: Install Python tools
+        run: |
+          pipx install flake8
+          pipx install mypy
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - run: cargo test -- --nocapture
       - run: cargo build --release
