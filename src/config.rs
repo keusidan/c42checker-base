@@ -3,6 +3,7 @@ use crate::sources::{
 };
 use crate::tools::detect_tools;
 use crate::types::{
+    DiagLevel,
     CompdbSource, Context, FailFast, Settings, StepId,
 };
 use crate::workdir::WORK_DIR_NAME;
@@ -181,6 +182,27 @@ pub fn parse_settings_value(val: &Value) -> Settings {
     }
     if let Some(arr) = get_nested("normExtra", "shortNames", "normExtraShortNames").and_then(|v| v.as_array()) {
         s.norm_extra_short_names = arr.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+    }
+    if let Some(v) = get_nested("norm", "onSave", "normOnSave").and_then(|v| v.as_bool()) {
+        s.norm_on_save = v;
+    }
+    // norm.severity.* は 3 階層 (入れ子) か、平らな normSeverity* で指定できる
+    let level_of = |sub: &str, flat: &str| -> Option<DiagLevel> {
+        root.get("norm")
+            .and_then(|g| g.get("severity"))
+            .and_then(|g| g.get(sub))
+            .or_else(|| root.get(flat))
+            .and_then(|v| v.as_str())
+            .and_then(DiagLevel::from_str_id)
+    };
+    if let Some(v) = level_of("norminette", "normSeverityNorminette") {
+        s.norm_severity_norminette = v;
+    }
+    if let Some(v) = level_of("normExtraError", "normSeverityNormExtraError") {
+        s.norm_severity_norm_extra_error = v;
+    }
+    if let Some(v) = level_of("normExtraReview", "normSeverityNormExtraReview") {
+        s.norm_severity_norm_extra_review = v;
     }
     if let Some(v) = get_nested("python", "strict", "pythonStrict").and_then(|v| v.as_bool()) {
         s.python_strict = v;

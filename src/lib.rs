@@ -10,6 +10,7 @@ pub mod includefix;
 pub mod lsp;
 pub mod makefile;
 pub mod normextra;
+pub mod normsave;
 pub mod parse;
 pub mod pipeline;
 pub mod prepare;

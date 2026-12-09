@@ -445,9 +445,14 @@ fn run_norminette(ctx: &Context) -> StepOutcome {
             Some("設定 `c42checker.normExclude` または `targetDir` を確認してください"),
         );
     }
+    run_norminette_on(ctx, &files)
+}
+
+/// norminette を、指定したファイルだけに実行する。通常の実行 (全ファイル) と、保存時の自動検査 (保存したファイルだけ) で共有する。
+pub fn run_norminette_on(ctx: &Context, files: &[PathBuf]) -> StepOutcome {
     let bin = ctx.tools.norminette.as_deref().unwrap();
     let mut args = step_args(ctx, StepId::Norminette);
-    for f in &files {
+    for f in files {
         let rel = f.strip_prefix(&ctx.root).unwrap_or(f);
         args.push(rel.to_string_lossy().into_owned());
     }

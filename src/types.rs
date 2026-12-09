@@ -144,6 +144,37 @@ pub enum Severity {
     Info,
 }
 
+/// 波線の色の段階。LSP の DiagnosticSeverity (1..4) に対応し、エディタのテーマの色になる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiagLevel {
+    Error,
+    Warning,
+    Information,
+    Hint,
+}
+
+impl DiagLevel {
+    pub fn lsp_severity(self) -> u8 {
+        match self {
+            DiagLevel::Error => 1,
+            DiagLevel::Warning => 2,
+            DiagLevel::Information => 3,
+            DiagLevel::Hint => 4,
+        }
+    }
+
+    pub fn from_str_id(s: &str) -> Option<Self> {
+        match s {
+            "error" => Some(DiagLevel::Error),
+            "warning" => Some(DiagLevel::Warning),
+            "information" => Some(DiagLevel::Information),
+            "hint" => Some(DiagLevel::Hint),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FailFast {
@@ -171,6 +202,33 @@ pub struct Diag {
     pub severity: Severity,
     pub message: String,
     pub source: String,
+}
+
+impl Diag {
+    /// norm 系 (norminette / Norm (*)) の診断か
+    pub fn is_norm(&self) -> bool {
+        self.source == "norminette" || self.source == "normExtra"
+    }
+
+    /// 波線の色の段階。norm 系はソースごとに設定の色 (norminette / Norm (*) の error / review)、
+    /// それ以外 (コンパイラなど) は重大度のまま。
+    pub fn level(&self, s: &Settings) -> DiagLevel {
+        match self.source.as_str() {
+            "norminette" => s.norm_severity_norminette,
+            "normExtra" => {
+                if self.severity == Severity::Error {
+                    s.norm_severity_norm_extra_error
+                } else {
+                    s.norm_severity_norm_extra_review
+                }
+            }
+            _ => match self.severity {
+                Severity::Error => DiagLevel::Error,
+                Severity::Warning => DiagLevel::Warning,
+                Severity::Info => DiagLevel::Information,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -248,6 +306,12 @@ pub struct Settings {
     pub norm_extra_detect_duplicate_includes: bool,
     pub norm_extra_check_parameter_names: bool,
     pub norm_extra_short_names: Vec<String>,
+    /// .c / .h の保存時に、そのファイルだけを norminette と Norm (*) 規則で検査して診断を更新する
+    pub norm_on_save: bool,
+    /// 診断の色 (ソースごと)。norminette / Norm (*) の error / Norm (*) の review
+    pub norm_severity_norminette: DiagLevel,
+    pub norm_severity_norm_extra_error: DiagLevel,
+    pub norm_severity_norm_extra_review: DiagLevel,
     pub python_strict: bool,
     pub python_exclude: Vec<String>,
     pub python_autotyping_profile: String,
@@ -319,6 +383,10 @@ impl Default for Settings {
                 .into_iter()
                 .map(String::from)
                 .collect(),
+            norm_on_save: true,
+            norm_severity_norminette: DiagLevel::Error,
+            norm_severity_norm_extra_error: DiagLevel::Warning,
+            norm_severity_norm_extra_review: DiagLevel::Information,
             python_strict: true,
             python_exclude: Vec::new(),
             python_autotyping_profile: "safe".to_string(),

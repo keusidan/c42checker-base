@@ -56,6 +56,15 @@ pipx install norminette
 * `c42checker.cleanWorkDir` — `.c42checker/` の削除
 * `c42checker.getContext` — デバッグ・ワークスペースコンテキスト取得
 
+## 保存時の自動検査 (norminette / Norm の (*) 規則)
+
+LSP の `textDocument/didSave` で `.c` / `.h` を受け取ると、**そのファイルだけ**を norminette と Norm の `(*)` 規則 (`normExtra`) で検査し、`textDocument/publishDiagnostics` で診断を更新します (`norm.onSave`、既定 `true`)。静的解析だけで、ファイルは書き換えません。
+
+* 対象は通常の実行と同じです (`targetDir` 内で `normExclude` に一致しないもの)。`checks` で OFF の検査は実行せず、`c42checker.run` / `runStep` の実行中も何もしません (実行の結果が診断になります)。
+* 連続して保存したときは、前の検査の結果を捨てます。実行 (`run` / `runStep`) の結果は、保存時の診断を置き換えます。
+* 検査を終えると、通知 `$/c42checker/normSaved` (`{ file, count, ran, notes }`) を送ります。
+* **診断の色はソースごとに分けます。** 設定 `norm.severity.norminette` (既定 `error`) / `norm.severity.normExtraError` (既定 `warning`) / `norm.severity.normExtraReview` (既定 `information`) に `error` / `warning` / `information` / `hint` を指定すると、LSP の DiagnosticSeverity (1〜4) になり、色はエディタのテーマが決めます (任意の色は使えません)。コンパイラなどの診断は重大度のままです。通常の実行の診断にも同じ色を使います。
+
 ## Python 対応 (flake8 / mypy / 型注釈の自動挿入)
 
 `.py` を含むプロジェクトでは、段階 1 (静的) に次の項目が加わります。いずれも外部ツールを実行し、出力を診断 (Problems) にします。コードは実行しません。

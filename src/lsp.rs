@@ -5,7 +5,8 @@ use crate::pipeline::{run_pipeline, PipelineHooks, PipelineRequest};
 use crate::proto::sync_prototypes;
 use crate::steps::{run_step_by_id, selected_steps_from_settings};
 use crate::tools::detect_tools;
-use crate::types::{Context, Diag, Settings, Severity, StepId, StepResult};
+use crate::normsave::analyze_norm_file;
+use crate::types::{Context, Diag, Settings, StepId, StepResult};
 use crate::workdir::WORK_DIR_NAME;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +22,14 @@ struct ServerState {
     dirty_files: HashSet<PathBuf>,
     current_cancel: Option<Arc<AtomicBool>>,
     published_files: HashSet<String>,
+    /// 直近の実行 (c42checker.run / runStep) の診断
+    run_diags: Vec<Diag>,
+    /// 保存時の自動検査 (norminette / Norm (*)) の診断。ファイルごとに入れ替える
+    norm_save: HashMap<String, Vec<Diag>>,
+    /// 保存時の自動検査の取り消し用 (同じファイルをまた保存したら、前の検査の結果は捨てる)
+    norm_cancels: HashMap<PathBuf, Arc<AtomicBool>>,
+    /// 実行中の c42checker.run / runStep の数 (実行中は保存時の自動検査をしない)
+    running: usize,
 }
 
 impl ServerState {
@@ -31,6 +40,10 @@ impl ServerState {
             dirty_files: HashSet::new(),
             current_cancel: None,
             published_files: HashSet::new(),
+            run_diags: Vec::new(),
+            norm_save: HashMap::new(),
+            norm_cancels: HashMap::new(),
+            running: 0,
         }
     }
 
@@ -107,33 +120,57 @@ fn send_notification(out: &Arc<Mutex<io::Stdout>>, method: &str, params: Value) 
     );
 }
 
+/// 実行 (run / runStep) の結果で、診断を丸ごと入れ替える。保存時の自動検査の診断も、実行の結果に置き換わる。
 fn publish_diags(
     out: &Arc<Mutex<io::Stdout>>,
     state: &Arc<Mutex<ServerState>>,
     diags: &[Diag],
 ) {
-    let mut by_file: HashMap<String, Vec<Value>> = HashMap::new();
-    for d in diags {
-        let ln = d.line.saturating_sub(1);
-        let col = d.col.saturating_sub(1);
-        let sev = match d.severity {
-            Severity::Error => 1,
-            Severity::Warning => 2,
-            Severity::Info => 3,
-        };
-        by_file.entry(d.file.clone()).or_default().push(json!({
-            "range": {
-                "start": { "line": ln, "character": col },
-                "end": { "line": ln, "character": col + 1 },
-            },
-            "severity": sev,
-            "source": format!("c42checker ({})", d.source),
-            "message": d.message,
-        }));
+    {
+        let mut st = state.lock().unwrap();
+        st.run_diags = diags.to_vec();
+        st.norm_save.clear();
     }
+    publish_merged(out, state);
+}
 
+/// 保存時の自動検査の結果で、そのファイルの norm 系の診断だけを入れ替える (コンパイラなど、他の診断は残す)。
+fn publish_norm_save(
+    out: &Arc<Mutex<io::Stdout>>,
+    state: &Arc<Mutex<ServerState>>,
+    file: &str,
+    diags: Vec<Diag>,
+) {
+    {
+        let mut st = state.lock().unwrap();
+        st.run_diags.retain(|d| !(d.is_norm() && d.file == file));
+        if diags.is_empty() {
+            st.norm_save.remove(file);
+        } else {
+            st.norm_save.insert(file.to_string(), diags);
+        }
+    }
+    publish_merged(out, state);
+}
+
+/// 実行の診断と、保存時の自動検査の診断を合わせて、クライアントに送る (診断が消えたファイルには空の一覧を送る)。
+fn publish_merged(out: &Arc<Mutex<io::Stdout>>, state: &Arc<Mutex<ServerState>>) {
+    let mut by_file: HashMap<String, Vec<Value>> = HashMap::new();
     let prev_files: Vec<String> = {
         let mut st = state.lock().unwrap();
+        for d in st.run_diags.iter().chain(st.norm_save.values().flatten()) {
+            let ln = d.line.saturating_sub(1);
+            let col = d.col.saturating_sub(1);
+            by_file.entry(d.file.clone()).or_default().push(json!({
+                "range": {
+                    "start": { "line": ln, "character": col },
+                    "end": { "line": ln, "character": col + 1 },
+                },
+                "severity": d.level(&st.settings).lsp_severity(),
+                "source": format!("c42checker ({})", d.source),
+                "message": d.message,
+            }));
+        }
         let prev: Vec<String> = st.published_files.iter().cloned().collect();
         st.published_files = by_file.keys().cloned().collect();
         prev
@@ -155,6 +192,17 @@ fn publish_diags(
             "textDocument/publishDiagnostics",
             json!({ "uri": path_to_uri(&file), "diagnostics": list }),
         );
+    }
+}
+
+/// 実行中のカウントを、スレッドが終わる (panic も含む) と戻す。
+struct RunGuard(Arc<Mutex<ServerState>>);
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        if let Ok(mut st) = self.0.lock() {
+            st.running = st.running.saturating_sub(1);
+        }
     }
 }
 
@@ -316,11 +364,26 @@ pub fn run_lsp_server() {
             "textDocument/didSave" => {
                 if let Some(uri) = params.pointer("/textDocument/uri").and_then(|v| v.as_str()) {
                     if let Some(p) = uri_to_path(uri) {
-                        let should_sync = {
+                        let ext = p.extension().and_then(|e| e.to_str()).map(String::from);
+                        let (should_sync, norm_job) = {
                             let mut st = state.lock().unwrap();
                             st.dirty_files.remove(&p);
-                            st.settings.proto_sync_on_save
-                                && p.extension().and_then(|e| e.to_str()) == Some("c")
+                            let should_sync = st.settings.proto_sync_on_save && ext.as_deref() == Some("c");
+                            // 保存時の自動検査 (norminette / Norm (*))。実行中は何もしない (実行が終われば、その結果が診断になる)
+                            let norm_job = if st.settings.norm_on_save
+                                && matches!(ext.as_deref(), Some("c") | Some("h"))
+                                && st.running == 0
+                            {
+                                if let Some(prev) = st.norm_cancels.remove(&p) {
+                                    prev.store(true, Ordering::Relaxed);
+                                }
+                                let cancel = Arc::new(AtomicBool::new(false));
+                                st.norm_cancels.insert(p.clone(), Arc::clone(&cancel));
+                                Some((Arc::clone(&cancel), st.make_context(cancel)))
+                            } else {
+                                None
+                            };
+                            (should_sync, norm_job)
                         };
                         if should_sync {
                             let ctx = state
@@ -333,6 +396,34 @@ pub fn run_lsp_server() {
                                 "$/c42checker/protoSynced",
                                 serde_json::to_value(res).unwrap_or(Value::Null),
                             );
+                        }
+                        if let Some((cancel, ctx)) = norm_job {
+                            let out = Arc::clone(&out);
+                            let state = Arc::clone(&state);
+                            std::thread::spawn(move || {
+                                let res = analyze_norm_file(&ctx, &p);
+                                {
+                                    let mut st = state.lock().unwrap();
+                                    // 取り消された (同じファイルをまた保存した) / 実行が始まった (診断は実行が作り直す) ときは、結果を捨てる
+                                    if cancel.load(Ordering::Relaxed) || st.running > 0 {
+                                        return;
+                                    }
+                                    st.norm_cancels.remove(&p);
+                                }
+                                let count = res.diags.len();
+                                let file = res.file.clone();
+                                publish_norm_save(&out, &state, &file, res.diags);
+                                send_notification(
+                                    &out,
+                                    "$/c42checker/normSaved",
+                                    json!({
+                                        "file": file,
+                                        "count": count,
+                                        "ran": res.ran,
+                                        "notes": res.notes,
+                                    }),
+                                );
+                            });
                         }
                     }
                 }
@@ -499,9 +590,11 @@ fn handle_command(
                     prev.store(true, Ordering::Relaxed);
                 }
                 st.current_cancel = Some(cancel.clone());
+                st.running += 1;
                 st.make_context(cancel)
             };
             std::thread::spawn(move || {
+                let _running = RunGuard(Arc::clone(&state));
                 let t0 = std::time::Instant::now();
                 let outcome = run_step_by_id(&ctx, step_id);
                 let result = StepResult::from_outcome(
@@ -523,6 +616,7 @@ fn handle_command(
                     prev.store(true, Ordering::Relaxed);
                 }
                 st.current_cancel = Some(cancel.clone());
+                st.running += 1;
                 st.make_context(cancel)
             };
             let selected = if let Some(arr) = arg0.get("selected").and_then(|v| v.as_array()) {
@@ -542,6 +636,7 @@ fn handle_command(
                 .unwrap_or(false);
 
             std::thread::spawn(move || {
+                let _running = RunGuard(Arc::clone(&state));
                 let mut hooks = LspHooks {
                     out: Arc::clone(&out),
                 };
