@@ -17,6 +17,8 @@ pub struct NormSaveResult {
     pub ran: Vec<&'static str>,
     /// 検査できなかった理由 (対象外・ツール無し・タイムアウトなど)
     pub notes: Vec<String>,
+    /// 未インストールのために実行できなかったツール (導入手順の案内に使う)
+    pub missing_tools: Vec<String>,
 }
 
 fn same_file(a: &str, b: &Path) -> bool {
@@ -41,6 +43,7 @@ pub fn analyze_norm_file(ctx: &Context, file: &Path) -> NormSaveResult {
         result.notes.push("norminette: ビューでチェックが外れているため、実行しません".to_string());
     } else if ctx.tools.norminette.is_none() {
         result.notes.push("norminette: 見つからないため、実行しません".to_string());
+        result.missing_tools.push("norminette".to_string());
     } else {
         let out = run_norminette_on(ctx, std::slice::from_ref(&abs));
         result.ran.push("norminette");

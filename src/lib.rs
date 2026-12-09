@@ -5,6 +5,8 @@ pub mod config;
 pub mod ctags;
 pub mod exclude;
 pub mod exec;
+pub mod guide;
+pub mod header;
 pub mod includecheck;
 pub mod includefix;
 pub mod lsp;

@@ -64,6 +64,7 @@ pub fn build_debug(ctx: &Context) -> StepResult {
                 log: String::new(),
                 reason: Some(NO_MAIN_REASON.to_string()),
                 hint: Some(NO_MAIN_HINT.to_string()),
+                missing_tool: None,
             },
         );
     }
@@ -85,6 +86,7 @@ pub fn build_debug(ctx: &Context) -> StepResult {
                 Some("デバッグ用ビルドに失敗しました".to_string())
             },
             hint: None,
+            missing_tool: None,
         },
     )
 }
@@ -193,6 +195,7 @@ pub fn run_pipeline(
                                 log: String::new(),
                                 reason: Some("中止されました".to_string()),
                                 hint: None,
+                                missing_tool: None,
                             },
                         ),
                         hooks,
@@ -232,6 +235,7 @@ pub fn run_pipeline(
                                 log: format!(".c42checker/ が {mb}MB で上限 {}MB を超えました\n", ctx.settings.work_dir_max_mb),
                                 reason: Some(format!(".c42checker/ が上限 {}MB を超えました ({mb}MB)", ctx.settings.work_dir_max_mb)),
                                 hint: Some("設定 `c42checker.workDirMaxMB` を見直してください".to_string()),
+                                missing_tool: None,
                             },
                         ),
                         hooks,

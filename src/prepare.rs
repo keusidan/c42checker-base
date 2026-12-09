@@ -25,6 +25,7 @@ pub fn prepare(ctx: &Context) -> StepOutcome {
                 log,
                 reason: Some("空き容量を確認できません".to_string()),
                 hint: None,
+                missing_tool: None,
             };
         }
     };
@@ -43,6 +44,7 @@ pub fn prepare(ctx: &Context) -> StepOutcome {
                 ctx.settings.min_free_space_mb
             )),
             hint: Some("`df -h ~` で確認し、不要なファイルを消すか設定 `c42checker.minFreeSpaceMB` を見直してください".to_string()),
+            missing_tool: None,
         };
     }
 
@@ -54,6 +56,7 @@ pub fn prepare(ctx: &Context) -> StepOutcome {
             log,
             reason: Some(".c42checker/ を準備できません".to_string()),
             hint: None,
+            missing_tool: None,
         };
     }
     if let Ok(true) = ensure_gitignore(&ctx.root) {
@@ -71,6 +74,7 @@ pub fn prepare(ctx: &Context) -> StepOutcome {
             log,
             reason: None,
             hint: None,
+            missing_tool: None,
         };
     }
     if ctx.sources.is_empty() {
@@ -81,6 +85,7 @@ pub fn prepare(ctx: &Context) -> StepOutcome {
             log,
             reason: Some("対象の .c / .py ファイルがありません".to_string()),
             hint: Some("設定 `c42checker.targetDir` を確認してください".to_string()),
+            missing_tool: None,
         };
     }
 
@@ -94,6 +99,7 @@ pub fn prepare(ctx: &Context) -> StepOutcome {
                 log,
                 reason: Some(format!("プロトタイプの同期に失敗しました: {}", r.message)),
                 hint: None,
+                missing_tool: None,
             };
         }
     }
@@ -153,5 +159,6 @@ pub fn prepare(ctx: &Context) -> StepOutcome {
         log,
         reason: None,
         hint: None,
+        missing_tool: None,
     }
 }

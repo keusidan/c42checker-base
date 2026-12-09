@@ -266,6 +266,29 @@ pub fn step_tool_name(id: StepId) -> Option<&'static str> {
     }
 }
 
+/// ツールのキー名 (Tools のフィールド名ではなく、need_tool などで使う名前) から、見つかったパスを返す。
+pub fn tool_path<'a>(tools: &'a crate::types::Tools, key: &str) -> Option<&'a String> {
+    match key {
+        "cc" => tools.cc.as_ref(),
+        "tidy" => tools.tidy.as_ref(),
+        "scanBuild" => tools.scan_build.as_ref(),
+        "gcc" => tools.gcc.as_ref(),
+        "valgrind" => tools.valgrind.as_ref(),
+        "leaks" => tools.leaks.as_ref(),
+        "norminette" => tools.norminette.as_ref(),
+        "make" => tools.make.as_ref(),
+        "cbmc" => tools.cbmc.as_ref(),
+        "framaC" => tools.frama_c.as_ref(),
+        "ctags" => tools.ctags.as_ref(),
+        "cFormatter" => tools.c_formatter.as_ref(),
+        "setarch" => tools.setarch.as_ref(),
+        "flake8" => tools.flake8.as_ref(),
+        "mypy" => tools.mypy.as_ref(),
+        "autotyping" => tools.autotyping.as_ref(),
+        _ => None,
+    }
+}
+
 pub fn install_hint(tool_key: &str) -> &'static str {
     match tool_key {
         "cc" => "clang (校舎: clang-12 系) が PATH にありません。Arch: `sudo pacman -S clang` / macOS: `xcode-select --install`",

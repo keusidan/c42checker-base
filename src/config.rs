@@ -183,6 +183,15 @@ pub fn parse_settings_value(val: &Value) -> Settings {
     if let Some(arr) = get_nested("normExtra", "shortNames", "normExtraShortNames").and_then(|v| v.as_array()) {
         s.norm_extra_short_names = arr.iter().filter_map(|x| x.as_str().map(String::from)).collect();
     }
+    if let Some(v) = get_nested("header", "autoAdd", "headerAutoAdd").and_then(|v| v.as_bool()) {
+        s.header_auto_add = v;
+    }
+    if let Some(v) = get_nested("header", "user", "headerUser").and_then(|v| v.as_str()) {
+        s.header_user = v.trim().to_string();
+    }
+    if let Some(v) = get_nested("header", "mail", "headerMail").and_then(|v| v.as_str()) {
+        s.header_mail = v.trim().to_string();
+    }
     if let Some(v) = get_nested("norm", "onSave", "normOnSave").and_then(|v| v.as_bool()) {
         s.norm_on_save = v;
     }

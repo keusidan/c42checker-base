@@ -24,34 +24,17 @@ fn skip_outcome(reason: impl Into<String>, hint: Option<&str>) -> StepOutcome {
         log: String::new(),
         reason: Some(reason.into()),
         hint: hint.map(String::from),
+        missing_tool: None,
     }
 }
 
 fn need_tool(ctx: &Context, key: &str, label: &str) -> Option<StepOutcome> {
-    let found = match key {
-        "cc" => ctx.tools.cc.as_ref(),
-        "tidy" => ctx.tools.tidy.as_ref(),
-        "scanBuild" => ctx.tools.scan_build.as_ref(),
-        "gcc" => ctx.tools.gcc.as_ref(),
-        "valgrind" => ctx.tools.valgrind.as_ref(),
-        "leaks" => ctx.tools.leaks.as_ref(),
-        "norminette" => ctx.tools.norminette.as_ref(),
-        "make" => ctx.tools.make.as_ref(),
-        "cbmc" => ctx.tools.cbmc.as_ref(),
-        "framaC" => ctx.tools.frama_c.as_ref(),
-        "cFormatter" => ctx.tools.c_formatter.as_ref(),
-        "flake8" => ctx.tools.flake8.as_ref(),
-        "mypy" => ctx.tools.mypy.as_ref(),
-        "autotyping" => ctx.tools.autotyping.as_ref(),
-        _ => None,
-    };
-    if found.is_some() {
+    if crate::tools::tool_path(&ctx.tools, key).is_some() {
         None
     } else {
-        Some(skip_outcome(
-            format!("{label} が見つかりません"),
-            Some(install_hint(key)),
-        ))
+        let mut out = skip_outcome(format!("{label} が見つかりません"), Some(install_hint(key)));
+        out.missing_tool = Some(key.to_string());
+        Some(out)
     }
 }
 
@@ -78,6 +61,7 @@ fn verdict(
             log: output,
             reason: Some("制限時間 (c42checker.staticTimeoutSec) を超えました".to_string()),
             hint: None,
+            missing_tool: None,
         };
     }
     if let Some(err) = error {
@@ -87,6 +71,7 @@ fn verdict(
             log: output,
             reason: Some(err),
             hint: None,
+            missing_tool: None,
         };
     }
     let err_count = diags.iter().filter(|d| d.severity == Severity::Error).count();
@@ -113,6 +98,7 @@ fn verdict(
             None
         },
         hint: None,
+        missing_tool: None,
     }
 }
 
@@ -254,6 +240,7 @@ fn run_c_formatter(ctx: &Context) -> StepOutcome {
             log: res.output,
             reason: Some(res.error.unwrap_or_else(|| format!("c_formatter_42 が終了コード {:?} で終了しました", res.code))),
             hint: None,
+            missing_tool: None,
         };
     }
 
@@ -272,6 +259,7 @@ fn run_c_formatter(ctx: &Context) -> StepOutcome {
             Some(format!("{} ファイルを整形しました", changed.len()))
         },
         hint: None,
+        missing_tool: None,
     }
 }
 
@@ -343,6 +331,7 @@ fn run_autotyping(ctx: &Context) -> StepOutcome {
                     .unwrap_or_else(|| format!("autotyping が終了コード {:?} で終了しました (変更は元に戻しました)", res.code)),
             ),
             hint: None,
+            missing_tool: None,
         };
     }
     let msg = if changed.is_empty() {
@@ -363,6 +352,7 @@ fn run_autotyping(ctx: &Context) -> StepOutcome {
             Some(format!("{} ファイルに型注釈を挿入しました", changed.len()))
         },
         hint: None,
+        missing_tool: None,
     }
 }
 
@@ -512,6 +502,7 @@ fn run_norm_extra_step(ctx: &Context) -> StepOutcome {
             None
         },
         hint: None,
+        missing_tool: None,
     }
 }
 
@@ -539,6 +530,7 @@ fn run_makefile_step(ctx: &Context) -> StepOutcome {
             run.note
         },
         hint: None,
+        missing_tool: None,
     }
 }
 
@@ -635,6 +627,7 @@ fn run_scan_build(ctx: &Context) -> StepOutcome {
                 log: e.clone(),
                 reason: Some(e),
                 hint: None,
+                missing_tool: None,
             };
         }
         let mk = find_makefile(&tmp_copy);
@@ -724,6 +717,7 @@ fn run_gcc_analyzer(ctx: &Context) -> StepOutcome {
             log,
             reason: Some("この gcc は -fanalyzer に対応していません (macOS の /usr/bin/gcc は Apple clang のため未対応)".to_string()),
             hint: Some("macOS で gcc -fanalyzer を使うには `brew install gcc` で GNU GCC を入れてください (使わない場合はチェックを外してください)".to_string()),
+            missing_tool: None,
         };
     }
     let diags = parse_compiler_output(&res.output, &ctx.root, "gcc-analyzer");
@@ -818,6 +812,7 @@ fn run_sanitizer_step(
             log: b.output,
             reason: Some("ビルドに失敗しました".to_string()),
             hint: None,
+            missing_tool: None,
         };
     }
     let env_pairs: Vec<(&str, &str)> = match step_id {
@@ -874,6 +869,7 @@ fn run_valgrind_step(ctx: &Context) -> StepOutcome {
             log: b.output,
             reason: Some("ビルドに失敗しました".to_string()),
             hint: None,
+            missing_tool: None,
         };
     }
     let vg = ctx.tools.valgrind.as_deref().unwrap();
@@ -931,6 +927,7 @@ fn run_leaks_step(ctx: &Context) -> StepOutcome {
             log: b.output,
             reason: Some("leaks 用のビルドに失敗しました".to_string()),
             hint: None,
+            missing_tool: None,
         };
     }
     let leaks_bin = ctx.tools.leaks.as_deref().unwrap();
@@ -962,6 +959,7 @@ fn run_leaks_step(ctx: &Context) -> StepOutcome {
                 ctx.settings.run_timeout_sec * 3
             )),
             hint: Some("`c42checker.runTimeoutSec` を延ばすか、終了する引数を指定してください".to_string()),
+            missing_tool: None,
         };
     }
     let parsed = parse_leaks(&res.output, &ctx.root);
@@ -972,6 +970,7 @@ fn run_leaks_step(ctx: &Context) -> StepOutcome {
             log,
             reason: Some("macOS の権限 / セキュリティ制限により leaks がプロセスを検査できませんでした".to_string()),
             hint: Some("ターミナルで `DevToolsSecurity -enable` や Xcode Command Line Tools の設定を確認してください".to_string()),
+            missing_tool: None,
         };
     }
     let leaked = parsed.leak_count > 0 || (res.code == Some(1) && res.error.is_none());
@@ -1003,6 +1002,7 @@ fn run_leaks_step(ctx: &Context) -> StepOutcome {
             None
         },
         hint: None,
+        missing_tool: None,
     }
 }
 

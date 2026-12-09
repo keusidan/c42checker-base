@@ -5,7 +5,10 @@ use crate::pipeline::{run_pipeline, PipelineHooks, PipelineRequest};
 use crate::proto::sync_prototypes;
 use crate::steps::{run_step_by_id, selected_steps_from_settings};
 use crate::tools::detect_tools;
+use crate::guide::{install_guide, is_macos, missing_for_checks};
+use crate::header::{plan_file_header, write_header, HeaderPlan};
 use crate::normsave::analyze_norm_file;
+use crate::workdir::ensure_gitignore;
 use crate::types::{Context, Diag, Settings, StepId, StepResult};
 use crate::workdir::WORK_DIR_NAME;
 use serde_json::{json, Value};
@@ -30,6 +33,8 @@ struct ServerState {
     norm_cancels: HashMap<PathBuf, Arc<AtomicBool>>,
     /// 実行中の c42checker.run / runStep の数 (実行中は保存時の自動検査をしない)
     running: usize,
+    /// .gitignore への .c42checker/ の追記を確かめたか (1 セッションに 1 回)
+    gitignore_checked: bool,
 }
 
 impl ServerState {
@@ -44,6 +49,7 @@ impl ServerState {
             norm_save: HashMap::new(),
             norm_cancels: HashMap::new(),
             running: 0,
+            gitignore_checked: false,
         }
     }
 
@@ -312,7 +318,8 @@ pub fn run_lsp_server() {
                                         "c42checker.syncPrototypes",
                                         "c42checker.regenerateCompdb",
                                         "c42checker.cleanWorkDir",
-                                        "c42checker.getContext"
+                                        "c42checker.getContext",
+                                        "c42checker.installGuide"
                                     ]
                                 }
                             },
@@ -370,7 +377,7 @@ pub fn run_lsp_server() {
                             st.dirty_files.remove(&p);
                             let should_sync = st.settings.proto_sync_on_save && ext.as_deref() == Some("c");
                             // 保存時の自動検査 (norminette / Norm (*))。実行中は何もしない (実行が終われば、その結果が診断になる)
-                            let norm_job = if st.settings.norm_on_save
+                            let norm_job = if (st.settings.norm_on_save || st.settings.header_auto_add)
                                 && matches!(ext.as_deref(), Some("c") | Some("h"))
                                 && st.running == 0
                             {
@@ -401,7 +408,71 @@ pub fn run_lsp_server() {
                             let out = Arc::clone(&out);
                             let state = Arc::clone(&state);
                             std::thread::spawn(move || {
-                                let res = analyze_norm_file(&ctx, &p);
+                                let file = p.to_string_lossy().into_owned();
+                                // .c42checker/ を .gitignore に入れる (保存時の自動処理をするプロジェクトでは、実行しなくても。1 セッションに 1 回)
+                                let first = !std::mem::replace(&mut state.lock().unwrap().gitignore_checked, true);
+                                if first {
+                                    match ensure_gitignore(&ctx.root) {
+                                        Ok(true) => send_notification(
+                                            &out,
+                                            "$/c42checker/gitignoreUpdated",
+                                            json!({ "root": ctx.root }),
+                                        ),
+                                        Ok(false) => {}
+                                        Err(e) => send_notification(
+                                            &out,
+                                            "$/c42checker/gitignoreFailed",
+                                            json!({ "error": e }),
+                                        ),
+                                    }
+                                }
+
+                                // 42 ヘッダ: 無ければ先頭に追加する。未設定・形式不正なら、何も書かずにエラーにする
+                                let mut notes: Vec<String> = Vec::new();
+                                let mut header_diags: Vec<Diag> = Vec::new();
+                                let header_error = |msg: &str| Diag {
+                                    file: file.clone(),
+                                    line: 1,
+                                    col: 1,
+                                    severity: crate::types::Severity::Error,
+                                    message: msg.to_string(),
+                                    source: "header".to_string(),
+                                };
+                                match plan_file_header(&ctx, &p, chrono::Local::now()) {
+                                    HeaderPlan::Add(header) => {
+                                        // 保存したあとに編集された (エディタの内容と食い違う) ときは書かない
+                                        let dirty = state.lock().unwrap().dirty_files.contains(&p);
+                                        if dirty {
+                                            notes.push("未保存の変更があるため、42 ヘッダを追加しませんでした (保存し直すと追加します)".to_string());
+                                        } else {
+                                            match write_header(&p, &header) {
+                                                Ok(()) => send_notification(
+                                                    &out,
+                                                    "$/c42checker/headerAdded",
+                                                    json!({ "file": file, "lines": header.lines().count() }),
+                                                ),
+                                                Err(e) => {
+                                                    let msg = format!("42 ヘッダを書き込めませんでした: {e}");
+                                                    send_notification(&out, "$/c42checker/headerError", json!({ "file": file, "message": msg }));
+                                                    header_diags.push(header_error(&msg));
+                                                    notes.push(msg);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    HeaderPlan::Error(msg) => {
+                                        send_notification(&out, "$/c42checker/headerError", json!({ "file": file, "message": msg }));
+                                        header_diags.push(header_error(&msg));
+                                        notes.push(msg);
+                                    }
+                                    HeaderPlan::Present | HeaderPlan::Skip(_) => {}
+                                }
+
+                                let mut res = if ctx.settings.norm_on_save {
+                                    analyze_norm_file(&ctx, &p)
+                                } else {
+                                    Default::default()
+                                };
                                 {
                                     let mut st = state.lock().unwrap();
                                     // 取り消された (同じファイルをまた保存した) / 実行が始まった (診断は実行が作り直す) ときは、結果を捨てる
@@ -410,9 +481,11 @@ pub fn run_lsp_server() {
                                     }
                                     st.norm_cancels.remove(&p);
                                 }
-                                let count = res.diags.len();
-                                let file = res.file.clone();
-                                publish_norm_save(&out, &state, &file, res.diags);
+                                notes.append(&mut res.notes);
+                                let mut diags = header_diags;
+                                diags.append(&mut res.diags);
+                                let count = diags.len();
+                                publish_norm_save(&out, &state, &file, diags);
                                 send_notification(
                                     &out,
                                     "$/c42checker/normSaved",
@@ -420,7 +493,8 @@ pub fn run_lsp_server() {
                                         "file": file,
                                         "count": count,
                                         "ran": res.ran,
-                                        "notes": res.notes,
+                                        "notes": notes,
+                                        "missingTools": res.missing_tools,
                                     }),
                                 );
                             });
@@ -505,6 +579,19 @@ fn handle_command(
                     "settings": settings,
                 }),
             );
+        }
+        "c42checker.installGuide" => {
+            // arguments[0].tools (Tools のキー名の配列) の導入手順。省略すると、チェックを入れている項目が使うツールのうち見つかっていないもの
+            let (tools, settings) = {
+                let st = state.lock().unwrap();
+                (detect_tools(), st.settings.clone())
+            };
+            let keys: Vec<String> = match arg0.get("tools").and_then(|v| v.as_array()) {
+                Some(a) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+                None => missing_for_checks(&settings, &tools),
+            };
+            let text = install_guide(&keys, is_macos());
+            send_response(&out, &req_id, json!({ "tools": keys, "text": text }));
         }
         "c42checker.getContext" => {
             let ctx = state

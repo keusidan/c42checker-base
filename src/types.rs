@@ -207,7 +207,7 @@ pub struct Diag {
 impl Diag {
     /// norm 系 (norminette / Norm (*)) の診断か
     pub fn is_norm(&self) -> bool {
-        self.source == "norminette" || self.source == "normExtra"
+        self.source == "norminette" || self.source == "normExtra" || self.source == "header"
     }
 
     /// 波線の色の段階。norm 系はソースごとに設定の色 (norminette / Norm (*) の error / review)、
@@ -240,6 +240,9 @@ pub struct StepOutcome {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// 未インストールのために skip したツール (導入手順の案内に使う。Tools のキー名)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_tool: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,6 +258,8 @@ pub struct StepResult {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_tool: Option<String>,
 }
 
 impl StepResult {
@@ -269,6 +274,7 @@ impl StepResult {
             log: out.log,
             reason: out.reason,
             hint: out.hint,
+            missing_tool: out.missing_tool,
         }
     }
 }
@@ -306,6 +312,10 @@ pub struct Settings {
     pub norm_extra_detect_duplicate_includes: bool,
     pub norm_extra_check_parameter_names: bool,
     pub norm_extra_short_names: Vec<String>,
+    /// .c / .h の保存時に 42 ヘッダが無ければ、先頭に自動で追加する (login / メールは header_user / header_mail。未設定・不正ならエラーにして何も書かない)
+    pub header_auto_add: bool,
+    pub header_user: String,
+    pub header_mail: String,
     /// .c / .h の保存時に、そのファイルだけを norminette と Norm (*) 規則で検査して診断を更新する
     pub norm_on_save: bool,
     /// 診断の色 (ソースごと)。norminette / Norm (*) の error / Norm (*) の review
@@ -383,6 +393,9 @@ impl Default for Settings {
                 .into_iter()
                 .map(String::from)
                 .collect(),
+            header_auto_add: true,
+            header_user: String::new(),
+            header_mail: String::new(),
             norm_on_save: true,
             norm_severity_norminette: DiagLevel::Error,
             norm_severity_norm_extra_error: DiagLevel::Warning,
