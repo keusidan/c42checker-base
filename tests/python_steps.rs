@@ -143,7 +143,7 @@ fn test_autotyping_backup_restore_and_dirty_skip() {
     fs::write(root.join("a.py"), src).unwrap();
 
     // 成功する偽 autotyping: 最後の引数 (ファイル) に `-> None` を挿入する
-    let ok = fake_tool(&bindir, "autotyping_ok", r#"for last; do :; done; sed -i 's/def f():/def f() -> None:/' "$last"; echo "Finished codemodding 1 files!" >&2"#);
+    let ok = fake_tool(&bindir, "autotyping_ok", r#"for last; do :; done; sed 's/def f():/def f() -> None:/' "$last" > "$last.tmp" && mv "$last.tmp" "$last"; echo "Finished codemodding 1 files!" >&2"#);
     let mut ctx = ctx_for(&root);
     ctx.tools.autotyping = Some(ok);
     let r = run_step_by_id(&ctx, StepId::Autotyping);
@@ -154,7 +154,7 @@ fn test_autotyping_backup_restore_and_dirty_skip() {
 
     // 書き換えた後に失敗する偽 autotyping: 元に戻る
     fs::write(root.join("a.py"), src).unwrap();
-    let ng = fake_tool(&bindir, "autotyping_ng", r#"for last; do :; done; sed -i 's/def f():/def f() -> BROKEN:/' "$last"; exit 1"#);
+    let ng = fake_tool(&bindir, "autotyping_ng", r#"for last; do :; done; sed 's/def f():/def f() -> BROKEN:/' "$last" > "$last.tmp" && mv "$last.tmp" "$last"; exit 1"#);
     let mut ctx = ctx_for(&root);
     ctx.tools.autotyping = Some(ng);
     let r = run_step_by_id(&ctx, StepId::Autotyping);
@@ -181,7 +181,7 @@ fn test_pipeline_runs_autotyping_before_checkers() {
     let root = tmp_project("pipe");
     let bindir = tmp_project("pipe_bin");
     fs::write(root.join("a.py"), "def f():\n    pass\n").unwrap();
-    let ok = fake_tool(&bindir, "autotyping_ok", r#"for last; do :; done; sed -i 's/def f():/def f() -> None:/' "$last""#);
+    let ok = fake_tool(&bindir, "autotyping_ok", r#"for last; do :; done; sed 's/def f():/def f() -> None:/' "$last" > "$last.tmp" && mv "$last.tmp" "$last""#);
     let mut ctx = ctx_for(&root);
     ctx.tools.autotyping = Some(ok);
     let report = run_pipeline(
