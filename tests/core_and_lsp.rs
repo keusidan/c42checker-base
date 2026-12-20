@@ -5,7 +5,8 @@ use c42checker_base::ctags::{parse_tags, resolve_ctags, resolve_ctags_in_path};
 use c42checker_base::exclude::matches_pattern;
 use c42checker_base::makefile::check_makefile_text;
 use c42checker_base::parse::{
-    drop_norminette_errors, parse_compiler_output, parse_leaks, parse_norminette,
+    drop_norminette_errors, norminette_col_to_utf16, parse_compiler_output, parse_leaks,
+    parse_norminette,
     NORMINETTE_PARAMETER_CODES,
 };
 use c42checker_base::proto::{normalize_params, normalize_return_type, render_block, ProtoEntry};
@@ -415,4 +416,35 @@ fn test_sync_prototypes_extracts_new_and_skips_existing_header_decls() {
     assert_eq!(preview.matches("existing_fn").count(), 1);
 
     let _ = fs::remove_dir_all(&proj);
+}
+
+// norminette 3.3.x の実際の出力から取った列 (tab は 4 の倍数の位置まで進む見た目の列)。
+#[test]
+fn norminette_visual_col_maps_to_char_offset() {
+    // "\tINT, UINT, PTR, UIPTR" -> TOO_FEW_TAB at col 10 / 16 / 21 (UINT / PTR / UIPTR)
+    let line = "\tINT, UINT, PTR, UIPTR";
+    assert_eq!(norminette_col_to_utf16(line, 10), 7);
+    assert_eq!(norminette_col_to_utf16(line, 16), 13);
+    assert_eq!(norminette_col_to_utf16(line, 21), 18);
+    // "\t\treturn (a); " -> SPC_BEFORE_NL at col 20 (末尾の空白)
+    assert_eq!(norminette_col_to_utf16("\t\treturn (a); ", 20), 14);
+    // tab が 4 の倍数の途中から始まる場合: "int\tf" の f は col 5
+    assert_eq!(norminette_col_to_utf16("int\tf", 5), 5);
+    assert_eq!(norminette_col_to_utf16("abc", 1), 1);
+}
+
+#[test]
+fn parse_norminette_converts_cols_using_source() {
+    let dir = std::env::temp_dir().join(format!("c42c-normcol-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.h"), "enum\te_state\n{\n\tINT, UINT, PTR, UIPTR\n};\n").unwrap();
+    let out = "a.h: Error!\nError: TOO_FEW_TAB          (line:   3, col:  10):\tMissing tabs for indent level\n";
+    let d = parse_norminette(out, &dir);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].line, 3);
+    assert_eq!(d[0].col, 7);
+    // ファイルが読めないときは norminette の列をそのまま使う
+    let d = parse_norminette(&out.replace("a.h", "missing.h"), &dir);
+    assert_eq!(d[0].col, 10);
+    std::fs::remove_dir_all(&dir).ok();
 }

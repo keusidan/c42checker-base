@@ -136,6 +136,7 @@ pub fn parse_norminette(text: &str, base_dir: &Path) -> Vec<Diag> {
     let clean = strip_ansi(text);
     let mut diags = Vec::new();
     let mut current = String::new();
+    let mut sources: HashMap<String, Option<Vec<String>>> = HashMap::new();
     for raw in clean.lines() {
         let line = raw.trim_end_matches('\r');
         if let Some(f) = line.strip_suffix(": OK!").or_else(|| line.strip_suffix(": Error!")) {
@@ -153,10 +154,18 @@ pub fn parse_norminette(text: &str, base_dir: &Path) -> Vec<Diag> {
             continue;
         };
         if let Some((code, line_num, col_num, msg)) = parse_norminette_detail(rest) {
+            let file = resolve_file(&current, base_dir);
+            let lines = sources
+                .entry(file.clone())
+                .or_insert_with(|| std::fs::read_to_string(&file).ok().map(|t| t.lines().map(String::from).collect()));
+            let col = lines
+                .as_ref()
+                .and_then(|ls| ls.get(line_num.saturating_sub(1) as usize))
+                .map_or(col_num, |l| norminette_col_to_utf16(l, col_num));
             diags.push(Diag {
-                file: resolve_file(&current, base_dir),
+                file,
                 line: line_num,
-                col: col_num,
+                col,
                 severity: Severity::Error,
                 message: format!("{code}: {msg}"),
                 source: "norminette".to_string(),
@@ -164,6 +173,22 @@ pub fn parse_norminette(text: &str, base_dir: &Path) -> Vec<Diag> {
         }
     }
     diags
+}
+
+/// norminette の列 (1 始まり、tab は 4 の倍数の位置まで進む見た目の列) を、
+/// LSP の文字位置 (1 始まり、UTF-16 単位) に直す。行の末尾より後ろは末尾の次に寄せる。
+pub fn norminette_col_to_utf16(line: &str, col: u32) -> u32 {
+    let target = col.saturating_sub(1);
+    let mut visual: u32 = 0;
+    let mut utf16: u32 = 0;
+    for c in line.trim_end_matches('\r').chars() {
+        if visual >= target {
+            break;
+        }
+        visual = if c == '\t' { (visual / 4 + 1) * 4 } else { visual + 1 };
+        utf16 += c.len_utf16() as u32;
+    }
+    utf16 + 1
 }
 
 fn parse_norminette_detail(rest: &str) -> Option<(&str, u32, u32, &str)> {
